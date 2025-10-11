@@ -3,20 +3,19 @@ use ggegui::Gui;
 use ggez::conf::WindowMode;
 use ggez::event::{self, EventHandler};
 use ggez::graphics::{self, Color, DrawParam};
-use ggez::{glam, Context, ContextBuilder, GameResult};
+use ggez::{glam, input::keyboard::KeyInput, Context, ContextBuilder, GameResult};
 
-fn main() {
+fn main() -> GameResult {
 	let (mut ctx, event_loop) = ContextBuilder::new("game_id", "author")
 		.window_mode(WindowMode {
 			maximized: true,
 			resizable: true,
 			..Default::default()
 		})
-		.build()
-		.unwrap();
+		.build()?;
 	ctx.gfx.window().set_resizable(true);
 	let state = State::new(&mut ctx);
-	event::run(ctx, event_loop, state);
+	event::run(ctx, event_loop, state)
 }
 
 struct State {
@@ -35,9 +34,11 @@ impl State {
 
 impl EventHandler for State {
 	fn update(&mut self, ctx: &mut Context) -> GameResult {
+		{
+			let gui_ctx = self.gui.ctx(ctx);
+			self.demo.ui(&gui_ctx);
+		}
 		self.gui.update(ctx);
-		let gui_ctx = self.gui.ctx();
-		self.demo.ui(&gui_ctx);
 		Ok(())
 	}
 
@@ -47,8 +48,8 @@ impl EventHandler for State {
 		canvas.finish(ctx)
 	}
 
-	fn text_input_event(&mut self, _ctx: &mut Context, character: char) -> GameResult {
-		self.gui.input.text_input_event(character);
+	fn key_down_event(&mut self, _ctx: &mut Context, input: KeyInput, repeat: bool) -> GameResult {
+		self.gui.key_down_event(&input, repeat);
 		Ok(())
 	}
 }

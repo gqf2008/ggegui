@@ -3,10 +3,10 @@ use ggez::event::{self, EventHandler};
 use ggez::graphics::{self, Color, DrawParam};
 use ggez::{glam, Context, ContextBuilder, GameResult};
 
-fn main() {
-	let (mut ctx, event_loop) = ContextBuilder::new("game_id", "author").build().unwrap();
+fn main() -> GameResult {
+	let (mut ctx, event_loop) = ContextBuilder::new("game_id", "author").build()?;
 	let state = State::new(&mut ctx);
-	event::run(ctx, event_loop, state);
+	event::run(ctx, event_loop, state)
 }
 
 struct State {
@@ -21,17 +21,18 @@ impl State {
 
 impl EventHandler for State {
 	fn update(&mut self, ctx: &mut Context) -> GameResult {
-		let gui_ctx = self.gui.ctx();
-
-		egui::Window::new("UI").show(&gui_ctx, |ui| {
-			ui.label("a very nice gui :3");
-			if ui.button("print \"hello world\"").clicked() {
-				println!("hello world");
-			}
-			if ui.button("quit").clicked() {
-				ctx.request_quit();
-			}
-		});
+		{
+			let gui_ctx = self.gui.ctx(ctx);
+			egui::Window::new("UI").show(&gui_ctx, |ui| {
+				ui.label("a very nice gui :3");
+				if ui.button("print \"hello world\"").clicked() {
+					println!("hello world");
+				}
+				if ui.button("quit").clicked() {
+					ctx.request_quit();
+				}
+			});
+		}
 		self.gui.update(ctx);
 		Ok(())
 	}

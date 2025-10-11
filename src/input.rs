@@ -1,9 +1,10 @@
-use std::time::Instant;
+use std::{collections::HashSet, time::Instant};
 
 use egui::{pos2, vec2, Key, PointerButton, Pos2, RawInput};
 use ggez::input::keyboard::{KeyCode, KeyInput};
 use ggez::input::mouse::MouseButton;
-use ggez::winit::keyboard::{ModifiersKeyState, ModifiersState, PhysicalKey};
+use ggez::winit::event::ElementState;
+use ggez::winit::keyboard::{ModifiersState, PhysicalKey};
 /// Contains and manages everything related to the [`egui`] input
 ///
 /// such as the location of the mouse or the pressed keys
@@ -12,6 +13,7 @@ pub struct Input {
 	pointer_pos: Pos2,
 	pub(crate) raw: RawInput,
 	pub(crate) scale_factor: f32,
+	pressed_physical_keys: HashSet<PhysicalKey>,
 }
 
 impl Default for Input {
@@ -22,6 +24,7 @@ impl Default for Input {
 			pointer_pos: Default::default(),
 			raw: Default::default(),
 			scale_factor: 1.0,
+			pressed_physical_keys: HashSet::new(),
 		}
 	}
 }
@@ -35,22 +38,42 @@ impl Input {
 
 	/// It updates egui of what is happening in the input (keys pressed, mouse position, etc), but it doesn't updates
 	/// the information of the pressed characters, to update that information you have to
-	/// use the function [text_input_event](Input:: text_input_event)
+	/// use the function [`text_input_event`](Input::text_input_event) or [`key_input_event`](Input::key_input_event).
 	pub fn update(&mut self, ctx: &ggez::Context) {
 		/*======================= Keyboard =======================*/
-		for key in ctx.keyboard.pressed_physical_keys.iter() {
-			if ctx.keyboard.is_physical_key_just_pressed(key) {
-				if let Some(key) = translate_keycode(*key) {
+		let current_keys = ctx.keyboard.pressed_physical_keys.clone();
+		let modifiers = translate_modifier(ctx.keyboard.active_modifiers);
+		self.raw.modifiers = modifiers;
+
+		for key in current_keys.iter() {
+			if !self.pressed_physical_keys.contains(key) {
+				if let Some(key) = translate_keycode(key) {
 					self.raw.events.push(egui::Event::Key {
 						key,
 						physical_key: None,
 						pressed: true,
 						repeat: false,
-						modifiers: translate_modifier(ctx.keyboard.active_modifiers),
-					})
+						modifiers,
+					});
 				}
 			}
 		}
+
+		for key in self.pressed_physical_keys.iter() {
+			if !current_keys.contains(key) {
+				if let Some(key) = translate_keycode(key) {
+					self.raw.events.push(egui::Event::Key {
+						key,
+						physical_key: None,
+						pressed: false,
+						repeat: false,
+						modifiers,
+					});
+				}
+			}
+		}
+
+		self.pressed_physical_keys = current_keys;
 
 		/*======================= Mouse =======================*/
 		let ggez::mint::Point2 { x, y } = ctx.mouse.position();
@@ -113,37 +136,140 @@ impl Input {
 			self.raw.events.push(egui::Event::Text(ch.to_string()));
 		}
 	}
+
+	/// Feed a [`KeyInput`] event. This covers repeated key presses and text committed by IME/keyboards.
+	pub fn key_input_event(&mut self, input: &KeyInput, repeat: bool) {
+		if repeat {
+			if let Some(key) = translate_keycode(&input.event.physical_key) {
+				self.raw.events.push(egui::Event::Key {
+					key,
+					physical_key: None,
+					pressed: true,
+					repeat,
+					modifiers: translate_modifier(input.mods),
+				});
+			}
+		}
+
+		if input.event.state == ElementState::Pressed {
+			if let Some(text) = input.event.text.as_ref() {
+				let filtered: String = text.chars().filter(|&ch| is_printable(ch)).collect();
+				if !filtered.is_empty() {
+					self.raw.events.push(egui::Event::Text(filtered));
+				}
+			}
+		}
+	}
 }
 
 #[inline]
-fn translate_keycode(key: PhysicalKey) -> Option<egui::Key> {
-	Some(match key {
-		PhysicalKey::Code(KeyCode::Escape) => Key::Escape,
-		PhysicalKey::Code(KeyCode::Insert) => Key::Insert,
-		PhysicalKey::Code(KeyCode::Home) => Key::Home,
-		PhysicalKey::Code(KeyCode::Delete) => Key::Delete,
-		PhysicalKey::Code(KeyCode::End) => Key::End,
-		PhysicalKey::Code(KeyCode::PageDown) => Key::PageDown,
-		PhysicalKey::Code(KeyCode::PageUp) => Key::PageUp,
-		PhysicalKey::Code(KeyCode::ArrowLeft) => Key::ArrowLeft,
-		PhysicalKey::Code(KeyCode::ArrowUp) => Key::ArrowUp,
-		PhysicalKey::Code(KeyCode::ArrowRight) => Key::ArrowRight,
-		PhysicalKey::Code(KeyCode::ArrowDown) => Key::ArrowDown,
-		PhysicalKey::Code(KeyCode::Backspace) => Key::Backspace,
-		PhysicalKey::Code(KeyCode::Enter) => Key::Enter,
-		PhysicalKey::Code(KeyCode::Tab) => Key::Tab,
-		PhysicalKey::Code(KeyCode::Space) => Key::Space,
+fn translate_keycode(key: &PhysicalKey) -> Option<egui::Key> {
+	use KeyCode::*;
 
-		PhysicalKey::Code(KeyCode::KeyA) => Key::A,
-		PhysicalKey::Code(KeyCode::KeyK) => Key::K,
-		PhysicalKey::Code(KeyCode::KeyU) => Key::U,
-		PhysicalKey::Code(KeyCode::KeyW) => Key::W,
-		PhysicalKey::Code(KeyCode::KeyZ) => Key::Z,
+	match key {
+		PhysicalKey::Code(code) => {
+			let key = match code {
+				Escape => Key::Escape,
+				Insert => Key::Insert,
+				Home => Key::Home,
+				Delete => Key::Delete,
+				End => Key::End,
+				PageDown => Key::PageDown,
+				PageUp => Key::PageUp,
+				ArrowLeft => Key::ArrowLeft,
+				ArrowUp => Key::ArrowUp,
+				ArrowRight => Key::ArrowRight,
+				ArrowDown => Key::ArrowDown,
+				Backspace => Key::Backspace,
+				Enter | NumpadEnter => Key::Enter,
+				Tab => Key::Tab,
+				Space => Key::Space,
+				Cut => Key::Cut,
+				Copy => Key::Copy,
+				Paste => Key::Paste,
 
-		_ => {
-			return None;
+				KeyA => Key::A,
+				KeyB => Key::B,
+				KeyC => Key::C,
+				KeyD => Key::D,
+				KeyE => Key::E,
+				KeyF => Key::F,
+				KeyG => Key::G,
+				KeyH => Key::H,
+				KeyI => Key::I,
+				KeyJ => Key::J,
+				KeyK => Key::K,
+				KeyL => Key::L,
+				KeyM => Key::M,
+				KeyN => Key::N,
+				KeyO => Key::O,
+				KeyP => Key::P,
+				KeyQ => Key::Q,
+				KeyR => Key::R,
+				KeyS => Key::S,
+				KeyT => Key::T,
+				KeyU => Key::U,
+				KeyV => Key::V,
+				KeyW => Key::W,
+				KeyX => Key::X,
+				KeyY => Key::Y,
+				KeyZ => Key::Z,
+
+				Digit0 | Numpad0 => Key::Num0,
+				Digit1 | Numpad1 => Key::Num1,
+				Digit2 | Numpad2 => Key::Num2,
+				Digit3 | Numpad3 => Key::Num3,
+				Digit4 | Numpad4 => Key::Num4,
+				Digit5 | Numpad5 => Key::Num5,
+				Digit6 | Numpad6 => Key::Num6,
+				Digit7 | Numpad7 => Key::Num7,
+				Digit8 | Numpad8 => Key::Num8,
+				Digit9 | Numpad9 => Key::Num9,
+
+				Comma | NumpadComma => Key::Comma,
+				Period | NumpadDecimal => Key::Period,
+				Semicolon => Key::Semicolon,
+				Equal | NumpadEqual => Key::Equals,
+				Minus | NumpadSubtract => Key::Minus,
+				NumpadAdd => Key::Plus,
+				Slash | NumpadDivide => Key::Slash,
+				Backslash | IntlBackslash => Key::Backslash,
+				BracketLeft => Key::OpenBracket,
+				BracketRight => Key::CloseBracket,
+				Backquote => Key::Backtick,
+				IntlRo => Key::Slash,
+				IntlYen => Key::Pipe,
+				ShiftLeft | ShiftRight | ControlLeft | ControlRight | AltLeft | AltRight
+				| SuperLeft | SuperRight | Hyper => return None,
+
+				F1 => Key::F1,
+				F2 => Key::F2,
+				F3 => Key::F3,
+				F4 => Key::F4,
+				F5 => Key::F5,
+				F6 => Key::F6,
+				F7 => Key::F7,
+				F8 => Key::F8,
+				F9 => Key::F9,
+				F10 => Key::F10,
+				F11 => Key::F11,
+				F12 => Key::F12,
+				F13 => Key::F13,
+				F14 => Key::F14,
+				F15 => Key::F15,
+				F16 => Key::F16,
+				F17 => Key::F17,
+				F18 => Key::F18,
+				F19 => Key::F19,
+				F20 => Key::F20,
+
+				_ => return None,
+			};
+
+			Some(key)
 		}
-	})
+		PhysicalKey::Unidentified(_) => None,
+	}
 }
 
 #[inline]

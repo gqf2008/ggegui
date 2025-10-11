@@ -5,6 +5,7 @@ pub use egui;
 use ggez::{
 	context::Has,
 	graphics::{self, Canvas, DrawParam, Drawable, GraphicsContext},
+	input::keyboard::KeyInput,
 };
 pub use input::Input;
 use painter::Painter;
@@ -60,7 +61,7 @@ impl Drop for GuiContext {
 ///
 /// impl EventHandler for State {
 ///     fn update(&mut self, ctx: &mut Context) -> GameResult {
-///         let gui_ctx = self.gui.ctx();
+///         let gui_ctx = self.gui.ctx(ctx);
 ///
 ///         egui::Window::new("Title").show(&gui_ctx, |ui| {
 ///             ui.label("label");
@@ -102,7 +103,6 @@ impl Gui {
 	}
 
 	pub fn update(&mut self, ctx: &mut ggez::Context) {
-		self.input.update(ctx);
 		self.painter
 			.lock()
 			.unwrap()
@@ -111,12 +111,18 @@ impl Gui {
 	}
 
 	/// Return an [`EguiContext`] for update the gui
-	pub fn ctx(&mut self) -> GuiContext {
+	pub fn ctx(&mut self, ctx: &mut ggez::Context) -> GuiContext {
+		self.input.update(ctx);
 		self.context.begin_frame(self.input.take());
 		GuiContext {
 			context: self.context.clone(),
 			painter: self.painter.clone(),
 		}
+	}
+
+	/// Forward ggez `key_down_event` so egui can receive text/IME commits and repeated key presses.
+	pub fn key_down_event(&mut self, input: &KeyInput, repeat: bool) {
+		self.input.key_input_event(input, repeat);
 	}
 }
 
